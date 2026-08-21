@@ -77,18 +77,31 @@ if ! ls "$VIDEO_DIR"/*.mp4 >/dev/null 2>&1; then
   # yakmaya devam ettiği ve dosyanın hiç büyümediği bir durum görüldü. O halde
   # script sessizce sonsuza kadar bekliyordu. 120 sn beklenenin 20 katı; buna
   # takılıyorsa ilerlemiyor demektir.
-  say "video üretiliyor (~6 sn) ..."
-  timeout 120 ffmpeg -hide_banner -loglevel error -y \
-    -f lavfi -i "smptebars=s=1280x720:r=30:d=20" \
-    -f lavfi -i "testsrc2=s=140x110:r=30:d=20" \
-    -filter_complex "[0]boxblur=6[bg];[bg][1]overlay=x='140+(W-280)*t/20':y='240+140*sin(2*PI*t/9)'" \
-    -c:v libx264 -preset medium -pix_fmt yuv420p "$VIDEO_DIR/test_target.mp4"
-  rc=$?
-  if [ $rc -eq 124 ]; then
+  # İki deneme: bu ffmpeg build'i makine yüklüyken (paralel bir derleme, büyük
+  # bir indirme) nadiren kilitleniyor — x264 işçileri futex'te asılı kalıyor,
+  # ana thread CPU yakıyor, çıktı hiç büyümüyor. Aynı komut makine boştayken
+  # ~6 saniyede bitiyor ve bilinen-doğru çıktıyla byte-byte aynı dosyayı
+  # üretiyor, yani komutta sorun yok. timeout -k: kilitlenmiş süreç SIGTERM'e
+  # yanıt vermeyebilir, 10 sn sonra SIGKILL gelsin.
+  # -nostdin: ffmpeg terminalden komut okumaya çalışmasın.
+  rc=1
+  for deneme in 1 2; do
+    [ $deneme -eq 1 ] && say "video üretiliyor (~6 sn) ..." \
+                      || say "tekrar deneniyor (2/2) ..."
+    timeout -k 10 120 ffmpeg -nostdin -hide_banner -loglevel error -y \
+      -f lavfi -i "smptebars=s=1280x720:r=30:d=20" \
+      -f lavfi -i "testsrc2=s=140x110:r=30:d=20" \
+      -filter_complex "[0]boxblur=6[bg];[bg][1]overlay=x='140+(W-280)*t/20':y='240+140*sin(2*PI*t/9)'" \
+      -c:v libx264 -preset medium -pix_fmt yuv420p "$VIDEO_DIR/test_target.mp4" </dev/null
+    rc=$?
+    [ $rc -eq 0 ] && break
     rm -f "$VIDEO_DIR/test_target.mp4"
-    die "ffmpeg 120 sn'de bitmedi (normalde ~6 sn) — takılmış görünüyor.
-       Tekrar dene: ./setup_stream.sh
-       Sürerse kendi videonu ver:  ./setup_stream.sh /yol/video.mp4"
+    [ $rc -eq 124 ] && warn "ffmpeg 120 sn'de bitmedi (normalde ~6 sn) — takılmış"
+  done
+  if [ $rc -eq 124 ]; then
+    die "ffmpeg iki denemede de takıldı.
+       Makine yüklüyse (derleme, büyük indirme) bitmesini bekleyip tekrar dene.
+       Ya da kendi videonu ver:  ./setup_stream.sh /yol/video.mp4"
   fi
   [ $rc -eq 0 ] || die "test videosu üretilemedi (ffmpeg çıkış kodu $rc)"
   # Yarım yazılmış dosya sonraki adımlarda "moov atom not found" diye patlar.
