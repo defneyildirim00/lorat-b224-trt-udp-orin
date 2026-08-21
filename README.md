@@ -243,27 +243,81 @@ gelmeden açılırsa bekler, ölmez.
 **Kapatırken** ters sırada: izleyici `q`, tracker `q`, yayıncı `Ctrl-C`.
 Yayıncıyı unutursan port dolu kalır; `pkill -x ffmpeg`.
 
-### publish.sh kullanmadan — kendi UDP yayının
+### publish.sh yerine: yayın başka makineden gelirse
 
-`publish.sh` bir ffmpeg sarmalayıcısından ibaret, `track.sh` de porta ne gelirse
-onu dinler (içeride `cv2.VideoCapture(url, CAP_FFMPEG)`, yani ffmpeg'in açabildiği her kaynak). Yayını kendin verebilirsin: dosyadan, kameradan, ya da
-hiç dosya olmadan sentetik bir kaynaktan.
+Kamera ya da video başka bir bilgisayardaysa `publish.sh`'i hiç kullanmazsın.
+O makine doğrudan Orin'e yayın yapar.
+
+#### Tracker tarafında değiştirilecek hiçbir şey yok
+
+```bash
+./track.sh
+```
+
+Sebebi `env.sh`'deki varsayılan:
+
+```bash
+BIND=0.0.0.0      # hangi arayüzden gelirse gelsin kabul et
+IN_PORT=1234
+```
+
+`0.0.0.0` "tüm kapılarım açık" demek — yayın ister aynı makineden, ister ağdaki
+başka bir bilgisayardan gelsin kabul edilir. Ölçüldü: yayın loopback yerine
+makinenin ağ adresine (`10.0.195.41:1234`) yapıldığında tracker 381 kareyi
+sorunsuz aldı, tek bir ayar değişmeden.
+
+> `BIND=127.0.0.1` yaparsan **sadece** aynı makineden gelen kabul edilir; dışarıdan
+> gelen her paket sessizce atılır, hata da vermez. Uzaktan yayın alacaksan
+> `BIND`'a dokunma.
+
+#### 1. Orin'in IP'sini öğren
+
+Orin'de:
+
+```bash
+ip -4 addr show | grep inet
+```
+
+Çıktıda ağ arayüzünün adresini bul (WiFi'da genelde `wlan0`). Örneğin
+`10.0.195.41`. Yayın yapan makineye bu adresi vereceksin.
+
+> IP sabit değildir — router dağıtır, ağ değişince değişir. Her oturumda kontrol et.
+
+#### 2. Yayın yapan makinede
+
+Adresteki IP **Orin'in** IP'si. Gönderen kendi adresini hiçbir yere yazmaz.
+
+```bash
+ffmpeg -nostdin -re -stream_loop -1 -i /yol/video.mp4 \
+  -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
+  -g 30 -x264-params "keyint=30:min-keyint=30:scenecut=0:repeat-headers=1" \
+  -flush_packets 1 -mpegts_flags +resend_headers \
+  -f mpegts "udp://10.0.195.41:1234?pkt_size=1316"
+```
+
+Kaynağı değiştirmek için sadece `-i` satırı değişir:
+
+```bash
+-i /yol/video.mp4              # dosyadan   (-re gerekli)
+-f v4l2 -i /dev/video0         # USB kamera (-re KULLANMA, zaten gerçek zamanlı)
+-i rtsp://kamera-ip/stream     # IP kamera  (-re KULLANMA)
+```
 
 #### Kritik: başlık tekrarı olmadan tek kare bile göremezsin
 
-Akla ilk gelen komut çalışmaz:
+Akla ilk gelen kısa komut çalışmaz:
 
 ```bash
 # BU ÇALIŞMAZ — tracker sıfır kare görür, hata da vermez
-ffmpeg -re -i video.mp4 -c:v libx264 -f mpegts udp://127.0.0.1:1234
+ffmpeg -re -i video.mp4 -c:v libx264 -f mpegts udp://10.0.195.41:1234
 ```
 
 H.264'te görüntüyü çözmek için **SPS/PPS** başlıkları gerekir ve bunlar normalde
 akışın yalnızca başında bir kez gönderilir. Tracker akışa sonradan katıldığında
 (ki normal durum budur) o başlıkları kaçırır; paketler gelir, hiçbiri çözülemez.
-Ekranda hata yoktur, sadece görüntü gelmez.
+Ekranda hata çıkmaz, sadece görüntü gelmez.
 
-Üç bayrak bunu çözer:
+Yukarıdaki komutta bunu çözen üç bayrak var:
 
 ```
 -g 30                                   saniyede bir keyframe
@@ -271,94 +325,44 @@ Ekranda hata yoktur, sadece görüntü gelmez.
 -mpegts_flags +resend_headers           PAT/PMT sık sık tekrarlansın
 ```
 
-Ölçüldü: bu bayraklar olmadan 0 kare, eklendiğinde akış anında tutuyor.
+Ölçüldü: bu üçü olmadan 0 kare, eklendiğinde akış saniyesinde tutuyor.
 
-#### Çalışan komut
+#### Kontrol listesi
 
-```bash
-# TERMİNAL 1
-./track.sh
-
-# TERMİNAL 2 — dosyadan
-ffmpeg -nostdin -re -stream_loop -1 -i /yol/video.mp4 \
-  -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
-  -g 30 -x264-params "keyint=30:min-keyint=30:scenecut=0:repeat-headers=1" \
-  -flush_packets 1 -mpegts_flags +resend_headers \
-  -f mpegts "udp://127.0.0.1:1234?pkt_size=1316"
-```
-
-Görüntü tracker penceresinde belirir; kutuyu fareyle çizersin.
-
-#### Dosyasız kaynaklar
-
-**Sentetik (kamera yokken denemek için)** — diskte hiçbir dosya olmadan canlı
-akış üretir:
-
-```bash
-ffmpeg -nostdin -re -f lavfi -i "testsrc2=s=1280x720:r=30" \
-  -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
-  -g 30 -x264-params "keyint=30:min-keyint=30:scenecut=0:repeat-headers=1" \
-  -flush_packets 1 -mpegts_flags +resend_headers \
-  -f mpegts "udp://127.0.0.1:1234?pkt_size=1316"
-```
-
-Bu Orin'de ölçüldü: 513 kare kesintisiz işlendi, `step` 16-19 ms.
-
-**USB kamera** — girdi dışında aynı; canlı kaynakta `-re` **kullanma**, kamera
-zaten gerçek zamanlı akıtır:
-
-```bash
-ffmpeg -nostdin -f v4l2 -i /dev/video0 \
-  -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
-  -g 30 -x264-params "keyint=30:min-keyint=30:scenecut=0:repeat-headers=1" \
-  -flush_packets 1 -mpegts_flags +resend_headers \
-  -f mpegts "udp://127.0.0.1:1234?pkt_size=1316"
-```
-
-**IP kamera (RTSP)** — ffmpeg'e hiç gerek yok, tracker doğrudan bağlanır:
-
-```bash
-./track.sh --url rtsp://kamera-ip/stream
-```
-
-> `--url`, `track.sh`'in verdiği varsayılanı ezer. RTSP bu repoda elde kamera
-> olmadığı için **test edilmedi**; mekanizma UDP ile aynı olduğundan çalışması
-> beklenir.
-
-**Yerel dosyayı doğrudan vermek işe yaramaz.** `--url /yol/video.mp4` açılır ama
-tracker "en yeni kare kazanır" politikasıyla çalıştığı için dosyayı anında okuyup
-neredeyse hepsini atar (ölçüldü: 1 kare, gecikme 3.8 sn). Dosya için `publish.sh`
-ya da yukarıdaki `-re`'li komut.
-
-#### Port ve adres
-
-```bash
-IN_PORT=5000 ./track.sh          # 5000'i dinle (ffmpeg'deki portu da değiştir)
-BIND=127.0.0.1 ./track.sh        # sadece yerelden kabul et (varsayılan 0.0.0.0)
-```
-
-Yayıncı **başka makinedeyse** ffmpeg'in sonundaki adres Orin'in IP'si olur:
-
-```bash
--f mpegts "udp://10.0.195.41:1234?pkt_size=1316"
-```
-
-Tracker varsayılan olarak `0.0.0.0` dinlediği için ek ayar gerekmez.
+| | |
+|---|---|
+| aynı ağ | İki makine de aynı ağda olmalı; adresleri aynı blokla başlar (`10.0.x.x`) |
+| ping | Yayın yapan makineden `ping 10.0.195.41` yanıt vermeli |
+| güvenlik duvarı | Orin'de UDP 1234 açık olmalı. UDP'de bağlantı kurulmaz — kapalıysa hata da almazsın, paketler sessizce yok olur |
+| `BIND` | `0.0.0.0` kalmalı |
+| tampon | Ağ üzerinden büyük kareler gelirken paket düşebilir. `setup_stream.sh` bunu uyarır: `sudo sysctl -w net.core.rmem_max=8388608` |
 
 #### İşe yaramazsa
 
+Orin'de porta paket gelip gelmediğine bak:
+
 ```bash
-# porta paket geliyor mu
 ffmpeg -i udp://0.0.0.0:1234 -t 5 -f null -
 ```
 
-Kare sayısı yazıyorsa yayın sağlam, sorun tracker tarafında. `no publisher on
-:1234 yet` görüyorsan yayın hiç ulaşmıyor. Paket geliyor ama görüntü yoksa —
-neredeyse her zaman başlık bayrakları atlanmıştır.
+* Kare sayısı yazıyorsa yayın ulaşıyor — sorun tracker tarafında.
+* Hiçbir şey gelmiyorsa paketler Orin'e varmıyor: yanlış IP, farklı ağ, ya da
+  güvenlik duvarı.
+* Paket geliyor ama tracker görüntü göstermiyorsa — neredeyse her zaman başlık
+  bayrakları atlanmıştır.
+
+#### Portu değiştirmek
+
+```bash
+IN_PORT=5000 ./track.sh                       # Orin'de
+-f mpegts "udp://10.0.195.41:5000?..."        # yayın yapan makinede
+```
+
+İkisi aynı olmalı.
 
 #### track.sh'siz
 
-`track.sh` de sarmalayıcı; doğrudan da çağırabilirsin:
+`track.sh` de bir sarmalayıcı; doğrudan da çağırabilirsin:
 
 ```bash
 venv/bin/python src/track_live.py --tracker lorat_b224_trt_fp16 \
