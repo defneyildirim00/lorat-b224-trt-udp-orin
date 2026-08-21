@@ -101,7 +101,16 @@ ok "MOTOR HAZIR"
 echo "   ${B}./track.sh${N} artık motoru kullanıyor (TRACKER_KEY=lorat_b224_trt_fp16)"
 echo "   torch ile karşılaştırmak için: ${B}TRACKER_KEY=lorat_b224 ./track.sh${N}"
 echo
-echo "   3 terminal:"
-echo "     ${B}1)${N} ./publish.sh"
+# Videonun adını doldur: publish.sh argümansız da ilk mp4'ü seçer, ama hangisi
+# olduğunu görmek kopyala-yapıştır için kolaylık.
+FIRST_VIDEO=$(ls "$VIDEO_DIR"/*.mp4 2>/dev/null | head -1)
+echo "   3 terminal (hepsi bu makinede):"
+echo "     ${B}1)${N} ./publish.sh${FIRST_VIDEO:+ $(basename "$FIRST_VIDEO")}"
 echo "     ${B}2)${N} ./track.sh"
 echo "     ${B}3)${N} ./view.sh"
+echo
+echo "   başka video      : ${B}./publish.sh /yol/video.mp4${N}"
+echo "   izleyici başka makinede:"
+echo "     ORIN'de         ${B}VIEW=<izleyici_ip>:1235 ./track.sh${N}"
+echo "     o makinede      ${B}./view.sh 1235${N}   (ya da: vlc udp://@:1235)"
+echo "   adresler/portlar : README bölüm 4 ve 5"
