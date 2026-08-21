@@ -421,6 +421,7 @@ Kendi IP'ni öğrenmek: `ip -4 addr` (Linux/Mac) ya da `ipconfig` (Windows).
 |---|---|
 | izleyicide siyah ekran | `--out`/`VIEW` adresi yanlış makineyi gösteriyor, ya da izleyicinin güvenlik duvarı UDP'yi kapatıyor. UDP'de bağlantı yok, hata da alamazsın |
 | `Address already in use` | eski ffmpeg kalmış: `pkill -x ffmpeg` |
+| `setup_stream.sh` video üretirken donmuş gibi | normalde ~6 sn sürer. Nadiren ffmpeg'in x264 işçileri kilitleniyor; script 120 sn sonra kendisi durup uyarır. `Ctrl-C` + tekrar çalıştır |
 | kutu çizince hiçbir şey olmuyor | model daha yükleniyor olabilir; üstteki yazı `no target` olana kadar bekle. `--debug-mouse` her fare olayını yazar |
 | `no publisher on :1234 yet` | yayıncı çalışmıyor ya da başka porta basıyor |
 | tracker 30 fps'e yetişmiyor | normal — çıkıştaki "never reached the tracker" oranı kaç karenin atlandığını söyler |

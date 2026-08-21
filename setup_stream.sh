@@ -59,12 +59,29 @@ if ! ls "$VIDEO_DIR"/*.mp4 >/dev/null 2>&1; then
   # ölçüldü, conf 0.95 ve kutu boyutu sabit kalıyor.
   #
   # Gerçek bir kayıt yerine geçmez; hattı uçtan uca denemek içindir.
-  ffmpeg -hide_banner -loglevel error -y \
+  # Bu Orin'de ~6 saniye sürer. timeout, ffmpeg'in nadiren kilitlenmesine karşı:
+  # bir kez x264 işçi thread'lerinin futex'te asılı kaldığı, ana thread'in CPU
+  # yakmaya devam ettiği ve dosyanın hiç büyümediği bir durum görüldü. O halde
+  # script sessizce sonsuza kadar bekliyordu. 120 sn beklenenin 20 katı; buna
+  # takılıyorsa ilerlemiyor demektir.
+  say "video üretiliyor (~6 sn) ..."
+  timeout 120 ffmpeg -hide_banner -loglevel error -y \
     -f lavfi -i "smptebars=s=1280x720:r=30:d=20" \
     -f lavfi -i "testsrc2=s=140x110:r=30:d=20" \
     -filter_complex "[0]boxblur=6[bg];[bg][1]overlay=x='140+(W-280)*t/20':y='240+140*sin(2*PI*t/9)'" \
-    -c:v libx264 -preset medium -pix_fmt yuv420p "$VIDEO_DIR/test_target.mp4" \
-    || die "test videosu üretilemedi"
+    -c:v libx264 -preset medium -pix_fmt yuv420p "$VIDEO_DIR/test_target.mp4"
+  rc=$?
+  if [ $rc -eq 124 ]; then
+    rm -f "$VIDEO_DIR/test_target.mp4"
+    die "ffmpeg 120 sn'de bitmedi (normalde ~6 sn) — takılmış görünüyor.
+       Tekrar dene: ./setup_stream.sh
+       Sürerse kendi videonu ver:  ./setup_stream.sh /yol/video.mp4"
+  fi
+  [ $rc -eq 0 ] || die "test videosu üretilemedi (ffmpeg çıkış kodu $rc)"
+  # Yarım yazılmış dosya sonraki adımlarda "moov atom not found" diye patlar.
+  ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames \
+    -of csv=p=0 "$VIDEO_DIR/test_target.mp4" >/dev/null 2>&1 \
+    || { rm -f "$VIDEO_DIR/test_target.mp4"; die "üretilen video okunamıyor (yarım kalmış)"; }
   ok "üretildi: $VIDEO_DIR/test_target.mp4  (ilk karede hedef: 140,240,140,110)"
 fi
 
