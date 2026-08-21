@@ -243,10 +243,10 @@ gelmeden açılırsa bekler, ölmez.
 **Kapatırken** ters sırada: izleyici `q`, tracker `q`, yayıncı `Ctrl-C`.
 Yayıncıyı unutursan port dolu kalır; `pkill -x ffmpeg`.
 
-### publish.sh yerine: yayın başka makineden gelirse
+### publish.sh yerine: başka bir makineden gelen yayını almak
 
-Kamera ya da video başka bir bilgisayardaysa `publish.sh`'i hiç kullanmazsın.
-O makine doğrudan Orin'e yayın yapar.
+Kamera ya da video başka bir bilgisayardaysa `publish.sh` hiç kullanılmaz. O
+makine doğrudan Orin'e yayın yapar, tracker onu normal yayınmış gibi işler.
 
 #### Tracker tarafında değiştirilecek hiçbir şey yok
 
@@ -261,81 +261,83 @@ BIND=0.0.0.0      # hangi arayüzden gelirse gelsin kabul et
 IN_PORT=1234
 ```
 
-`0.0.0.0` "tüm kapılarım açık" demek — yayın ister aynı makineden, ister ağdaki
-başka bir bilgisayardan gelsin kabul edilir. Ölçüldü: yayın loopback yerine
-makinenin ağ adresine (`10.0.195.41:1234`) yapıldığında tracker 381 kareyi
-sorunsuz aldı, tek bir ayar değişmeden.
+UDP'de el sıkışma yoktur: `track.sh` 1234 numaralı portu açıp bekler, o porta
+kim paket atarsa işletim sistemi ona verir. "Bağlanmak" ya da "kabul etmek" diye
+bir adım yok — kutuyu açarsın, karşı taraf atar.
+
+Bu Orin'de ölçüldü — yayın loopback yerine makinenin ağ adresine
+(`10.0.195.41:1234`) yapıldığında tek ayar değişmeden:
+
+| | |
+|---|---|
+| tracker aldı | 368 kare |
+| kutu seçimi | normal — pencerede fareyle, ekransızsa `--bbox` |
+| izleyiciye aktarım | çalışıyor: `VIEW=127.0.0.1:1235` ile izleyici 428 kare aldı |
+
+Yani gelen yayın her açıdan `publish.sh`'ten gelen yayınla aynı: açılır, kutu
+seçilir, kutulu görüntü izleyiciye gider.
 
 > `BIND=127.0.0.1` yaparsan **sadece** aynı makineden gelen kabul edilir; dışarıdan
 > gelen her paket sessizce atılır, hata da vermez. Uzaktan yayın alacaksan
 > `BIND`'a dokunma.
 
-#### 1. Orin'in IP'sini öğren
+#### Karşı tarafa vermen gereken iki şey
 
-Orin'de:
+1. **Orin'in IP'si** — Orin'de `ip -4 addr show | grep inet`, ağ arayüzünün
+   adresini al (WiFi'da genelde `wlan0`). IP sabit değildir, router dağıtır;
+   ağ değişince değişir.
+2. **Port** — varsayılan `1234`.
 
-```bash
-ip -4 addr show | grep inet
-```
+Gönderen kendi adresini hiçbir yere yazmaz; zarfın üstüne **alıcının** adresi
+yazılır.
 
-Çıktıda ağ arayüzünün adresini bul (WiFi'da genelde `wlan0`). Örneğin
-`10.0.195.41`. Yayın yapan makineye bu adresi vereceksin.
+#### Akışın sağlaması gereken tek teknik koşul
 
-> IP sabit değildir — router dağıtır, ağ değişince değişir. Her oturumda kontrol et.
+Yayın **MPEG-TS taşımalı H.264** olmalı ve **başlıkları tekrarlamalı.**
 
-#### 2. Yayın yapan makinede
+H.264'te görüntüyü çözmek için SPS/PPS başlıkları gerekir; bunlar normalde akışın
+yalnızca başında bir kez gönderilir. Tracker akışa sonradan katıldığında (ki
+normal durum budur) o başlıkları kaçırır — paketler gelir, hiçbiri çözülemez,
+ekranda hata da çıkmaz, sadece görüntü gelmez.
 
-Adresteki IP **Orin'in** IP'si. Gönderen kendi adresini hiçbir yere yazmaz.
+Karşı tarafın encoder'ında karşılığı olması gereken:
 
-```bash
-ffmpeg -nostdin -re -stream_loop -1 -i /yol/video.mp4 \
-  -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
-  -g 30 -x264-params "keyint=30:min-keyint=30:scenecut=0:repeat-headers=1" \
-  -flush_packets 1 -mpegts_flags +resend_headers \
-  -f mpegts "udp://10.0.195.41:1234?pkt_size=1316"
-```
-
-Kaynağı değiştirmek için sadece `-i` satırı değişir:
-
-```bash
--i /yol/video.mp4              # dosyadan   (-re gerekli)
--f v4l2 -i /dev/video0         # USB kamera (-re KULLANMA, zaten gerçek zamanlı)
--i rtsp://kamera-ip/stream     # IP kamera  (-re KULLANMA)
-```
-
-#### Kritik: başlık tekrarı olmadan tek kare bile göremezsin
-
-Akla ilk gelen kısa komut çalışmaz:
-
-```bash
-# BU ÇALIŞMAZ — tracker sıfır kare görür, hata da vermez
-ffmpeg -re -i video.mp4 -c:v libx264 -f mpegts udp://10.0.195.41:1234
-```
-
-H.264'te görüntüyü çözmek için **SPS/PPS** başlıkları gerekir ve bunlar normalde
-akışın yalnızca başında bir kez gönderilir. Tracker akışa sonradan katıldığında
-(ki normal durum budur) o başlıkları kaçırır; paketler gelir, hiçbiri çözülemez.
-Ekranda hata çıkmaz, sadece görüntü gelmez.
-
-Yukarıdaki komutta bunu çözen üç bayrak var:
-
-```
--g 30                                   saniyede bir keyframe
--x264-params "...:repeat-headers=1"     her keyframe SPS/PPS taşısın
--mpegts_flags +resend_headers           PAT/PMT sık sık tekrarlansın
-```
+* saniyede en az bir keyframe
+* her keyframe kendi SPS/PPS'ini taşısın (x264'te `repeat-headers=1`)
+* MPEG-TS kanal bilgisi tekrarlansın (ffmpeg'de `-mpegts_flags +resend_headers`)
 
 Ölçüldü: bu üçü olmadan 0 kare, eklendiğinde akış saniyesinde tutuyor.
+(`publish.sh` bunları zaten kullanır; oradaki satırlar örnek alınabilir.)
+
+#### Birden fazla yayıncı varsa: her birine ayrı port
+
+İki yayın **aynı porta** gelirse çökme olmaz ama sonuç bozulur: iki akışın
+kareleri dönüşümlü gelir, tracker bir kare bir sahneye, sonraki kare bambaşka
+bir sahneye bakar. Ölçüldü — kare sayısı ikiye katlanır, güven 0.55'ten 0.15'e
+düşer, ekranda hiçbir hata görünmez.
+
+Doğrusu her yayına ayrı port ve ayrı tracker:
+
+```bash
+IN_PORT=1234 ./track.sh      # terminal A
+IN_PORT=5000 ./track.sh      # terminal B
+```
+
+Ölçüldü: ikisi de kendi yayınını aldı, kare başına 12-13 ms. Aynı GPU'yu
+paylaştıkları için L-224 gibi ağır bir modelde iki tracker 30 fps'i zorlar.
 
 #### Kontrol listesi
 
 | | |
 |---|---|
-| aynı ağ | İki makine de aynı ağda olmalı; adresleri aynı blokla başlar (`10.0.x.x`) |
-| ping | Yayın yapan makineden `ping 10.0.195.41` yanıt vermeli |
-| güvenlik duvarı | Orin'de UDP 1234 açık olmalı. UDP'de bağlantı kurulmaz — kapalıysa hata da almazsın, paketler sessizce yok olur |
+| aynı ağ | İki makine de aynı ağda; adresleri aynı blokla başlar (`10.0.x.x`) |
+| ping | Yayın yapan makineden `ping <orin-ip>` yanıt vermeli |
+| güvenlik duvarı | Orin'de UDP portu açık olmalı. UDP'de bağlantı kurulmaz — kapalıysa hata almazsın, paketler sessizce yok olur |
 | `BIND` | `0.0.0.0` kalmalı |
-| tampon | Ağ üzerinden büyük kareler gelirken paket düşebilir. `setup_stream.sh` bunu uyarır: `sudo sysctl -w net.core.rmem_max=8388608` |
+| tampon | Ağdan büyük kareler gelirken paket düşebilir: `sudo sysctl -w net.core.rmem_max=8388608` |
+
+> Kimlik doğrulama yoktur: IP ve portu bilen herkes yayın atabilir. Kapatmak
+> için `BIND=127.0.0.1` ya da güvenlik duvarı.
 
 #### İşe yaramazsa
 
@@ -346,28 +348,9 @@ ffmpeg -i udp://0.0.0.0:1234 -t 5 -f null -
 ```
 
 * Kare sayısı yazıyorsa yayın ulaşıyor — sorun tracker tarafında.
-* Hiçbir şey gelmiyorsa paketler Orin'e varmıyor: yanlış IP, farklı ağ, ya da
+* Hiçbir şey gelmiyorsa paketler Orin'e varmıyor: yanlış IP, farklı ağ ya da
   güvenlik duvarı.
-* Paket geliyor ama tracker görüntü göstermiyorsa — neredeyse her zaman başlık
-  bayrakları atlanmıştır.
-
-#### Portu değiştirmek
-
-```bash
-IN_PORT=5000 ./track.sh                       # Orin'de
--f mpegts "udp://10.0.195.41:5000?..."        # yayın yapan makinede
-```
-
-İkisi aynı olmalı.
-
-#### track.sh'siz
-
-`track.sh` de bir sarmalayıcı; doğrudan da çağırabilirsin:
-
-```bash
-venv/bin/python src/track_live.py --tracker lorat_b224_trt_fp16 \
-  --url udp://0.0.0.0:1234 --print-box
-```
+* Paket geliyor ama görüntü yoksa — neredeyse her zaman başlık tekrarı eksiktir.
 
 ### Terminal 1 — hangi video yayınlanıyor
 
