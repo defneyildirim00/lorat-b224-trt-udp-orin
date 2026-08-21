@@ -50,6 +50,19 @@ if [ -n "$USER_VIDEO" ]; then
   ok "video eklendi: $VIDEO_DIR/$(basename "$USER_VIDEO")"
 fi
 
+# Elde duran videoları önce DOĞRULA. Yarım yazılmış bir mp4 (kesilmiş indirme,
+# öldürülmüş ffmpeg) burada elenmezse üretim adımı atlanır, dosya geçerli sanılır
+# ve hata çok sonra "moov atom not found" diye tracker'da patlar. Bir kez tam
+# olarak bu oldu: takılan bir ffmpeg 262 KB'lık okunamaz bir dosya bıraktı.
+for f in "$VIDEO_DIR"/*.mp4; do
+  [ -e "$f" ] || continue
+  if ! ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames \
+       -of csv=p=0 "$f" >/dev/null 2>&1; then
+    warn "okunamayan video siliniyor: $(basename "$f")"
+    rm -f "$f"
+  fi
+done
+
 if ! ls "$VIDEO_DIR"/*.mp4 >/dev/null 2>&1; then
   say "elde video yok, test klibi üretiliyor (30 fps, 20 sn, hareketli hedef)"
   # Hedefin DOKUSU olması şart. İlk denemem düz sarı bir dikdörtgendi ve LoRAT
